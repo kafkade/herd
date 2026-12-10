@@ -1,8 +1,8 @@
-# Herd — Roadmap
+# herd — Roadmap
 
-## v0.1.0 — Core Working Tool (Milestone 1) ✅
+macOS is the current focus. Windows work is captured below and picked up once the macOS app ships.
 
-The minimum viable tool: herd windows, list displays, undo.
+## v0.1.0 — Core Working Tool (Windows) ✅
 
 - [x] Project scaffolding (Cargo, deps, module structure)
 - [x] Monitor enumeration (detect displays, primary, positions, DPI)
@@ -17,46 +17,55 @@ The minimum viable tool: herd windows, list displays, undo.
 - [x] Unit tests (filtering logic, cascade math, snapshot serialization)
 - [x] README.md (installation, usage, examples)
 
-**Release**: GitHub Release with pre-built `.exe`
+## v0.2.0 — macOS CLI
 
-## v0.2.0 — Polish & Distribution (Milestone 2)
+- [x] Platform split: shared core + `platform/{macos,windows}.rs` backends
+- [x] Native macOS backend (Accessibility API + AppKit), ported from the AppleScript prototype
+- [x] `--display builtin`
+- [x] Layouts: `--layout cascade|fill|zoom`
+- [x] `--verbose` per-window report
+- [x] Undo on macOS (pid + CGWindowID identity)
+- [x] GitHub Actions CI on macOS and Windows (build, test, clippy, fmt)
+- [x] `herd.app` launcher (AppleScript) for hotkey use
+- [ ] Release workflow: universal macOS binary + Windows `.exe` on tag
+- [ ] Homebrew tap formula (`brew install kafkade/tap/herd`)
+- [ ] Remove the legacy `move-and-zoom.applescript` after a few weeks of daily use
 
-CI/CD, packaging, and developer experience.
+## v0.3.0 — macOS menu-bar app
 
-- [ ] GitHub Actions CI (build, test, clippy, fmt check)
-- [ ] Automated release workflow (tag → build → release with binary)
-- [ ] winget manifest
-- [ ] Scoop bucket entry
+Replaces the AppleScript launcher with a signed app that owns the Accessibility permission.
+
+- [ ] Menu-bar agent (`LSUIElement`) with Herd / Undo / target and layout pickers
+- [ ] Configurable global hotkey
+- [ ] Auto-herd when a display disconnects (`CGDisplayRegisterReconfigurationCallback`)
+- [ ] Launch at login (`SMAppService`)
+- [ ] Config file (`~/Library/Application Support/herd/config.toml`) shared with the CLI
+- [ ] Developer ID signing + notarization; Homebrew cask
+
+## Later — Windows parity
+
+Captured now, implemented after the macOS app.
+
+- [ ] `--display builtin` (detect internal panels via DisplayConfig output technology)
+- [ ] Native zoom (`ShowWindow(SW_MAXIMIZE)`) instead of the `fill` fallback
+- [ ] `--verbose` skip reasons from the window filter
+- [ ] System tray app with global hotkey
+- [ ] Auto-herd on display disconnect (`WM_DISPLAYCHANGE`)
+- [ ] winget manifest and Scoop bucket entry
 - [ ] PowerShell tab completion
-- [ ] `--quiet` flag (suppress output, useful for scripts)
-- [ ] `--json` flag (machine-readable output for list command)
-- [ ] Landing page (GitHub Pages)
 
-## v0.3.0 — Advanced Features (Milestone 3)
+## Ideas
 
-Power user features and GUI option.
-
-- [ ] Multiple arrangement modes (cascade, tile, stack)
-- [ ] `herd from <N>` — move windows FROM a specific display (to primary)
+- [ ] `herd from <N>` — move windows from a specific display
 - [ ] Named profiles (`herd save work`, `herd restore work`)
-- [ ] System tray app mode (`herd --tray`)
-- [ ] Global hotkey registration (configurable)
-- [ ] Configuration file (`%APPDATA%\herd\config.toml`)
+- [ ] `--json` output for `list`
+- [ ] `--quiet` flag
+- [ ] Raycast / Alfred extensions that call the CLI
 
-## v0.4.0 — Automation (Milestone 4)
-
-Event-driven and scripting features.
-
-- [ ] Auto-herd on display disconnect
-- [ ] Auto-herd on display connect (with profile)
-- [ ] Windows Task Scheduler integration
-- [ ] PowerShell module wrapper
-- [ ] Plugin system for custom arrangement algorithms
-
-## Non-Goals (Explicit)
+## Non-Goals
 
 - Not a general window manager (no tiling WM features)
-- Not a virtual desktop manager
-- No cross-platform support (Windows-only by design)
+- Not a virtual desktop / Spaces manager
 - No always-on-top management
-- No window snapping (Windows already has this)
+- No window snapping (the OS already has this)
+- No Linux support for now

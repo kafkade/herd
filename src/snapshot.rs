@@ -20,10 +20,15 @@ pub struct Snapshot {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WindowSnapshot {
+    /// Platform window id (`HWND` on Windows, `CGWindowID` on macOS).
     pub hwnd: isize,
     pub title: String,
     pub rect: Rect,
     pub monitor_index: u32,
+    #[serde(default)]
+    pub pid: i32,
+    #[serde(default)]
+    pub app: String,
 }
 
 fn snapshots_dir() -> Result<PathBuf> {
@@ -48,10 +53,12 @@ pub fn save_snapshot(
             .iter()
             .zip(monitor_indices.iter())
             .map(|(w, &mon_idx)| WindowSnapshot {
-                hwnd: w.hwnd,
+                hwnd: w.id,
                 title: w.title.clone(),
                 rect: w.rect,
                 monitor_index: mon_idx,
+                pid: w.pid,
+                app: w.app.clone(),
             })
             .collect(),
     };
@@ -77,11 +84,7 @@ pub fn load_latest_snapshot() -> Result<Option<(Snapshot, PathBuf)>> {
 
     let mut entries: Vec<_> = fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .is_some_and(|ext| ext == "json")
-        })
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .collect();
 
     entries.sort_by_key(|e| e.file_name());
@@ -107,11 +110,7 @@ pub fn remove_snapshot(path: &PathBuf) -> Result<()> {
 fn prune_snapshots(dir: &PathBuf) -> Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .is_some_and(|ext| ext == "json")
-        })
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
         .collect();
 
     entries.sort_by_key(|e| e.file_name());
@@ -147,6 +146,8 @@ mod tests {
                     bottom: 650,
                 },
                 monitor_index: 2,
+                pid: 0,
+                app: String::new(),
             }],
         };
 
@@ -157,5 +158,14 @@ mod tests {
         assert_eq!(deserialized.windows.len(), 1);
         assert_eq!(deserialized.windows[0].title, "Test Window");
         assert_eq!(deserialized.windows[0].rect.left, 100);
+    }
+
+    #[test]
+    fn test_snapshot_without_pid_and_app_still_loads() {
+        let json = r#"{"version":1,"timestamp":"t","target_display":1,"windows":[
+            {"hwnd":7,"title":"Old","rect":{"left":0,"top":0,"right":10,"bottom":10},"monitor_index":2}]}"#;
+        let snapshot: Snapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(snapshot.windows[0].pid, 0);
+        assert_eq!(snapshot.windows[0].app, "");
     }
 }

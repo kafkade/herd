@@ -3,7 +3,8 @@ use std::fmt;
 #[derive(Debug)]
 pub enum HerdError {
     SingleMonitor,
-    InvalidDisplay(u32, u32),
+    InvalidDisplay(String, u32),
+    NoBuiltinDisplay,
     NoWindowsToMove,
     NoSnapshot,
 }
@@ -19,6 +20,12 @@ impl fmt::Display for HerdError {
                     f,
                     "Display {} does not exist. Available displays: 1-{}",
                     requested, available
+                )
+            }
+            HerdError::NoBuiltinDisplay => {
+                write!(
+                    f,
+                    "No built-in display found. Use `herd list` to see displays."
                 )
             }
             HerdError::NoWindowsToMove => {

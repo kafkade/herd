@@ -1,59 +1,98 @@
-# Herd — Architecture
+# herd — Architecture
 
 ## Overview
 
-Herd is a Windows CLI utility that moves all visible windows to a single display. Built in Rust with direct Win32 API calls for minimal overhead and instant startup.
+herd is a macOS and Windows CLI that moves visible windows to a single display. A platform-independent core (display selection, layouts, snapshots, reporting) sits on top of one native backend per OS, selected at compile time.
 
 ## System Architecture
 
 ```
 ┌───────────────────────────────────────────────────┐
 │                    CLI Layer                      │
-│  main.rs → clap parsing → command dispatch        │
+│  main.rs → clap parsing → platform::init → dispatch│
 ├───────────────────────────────────────────────────┤
 │                 Orchestration                     │
-│  herd.rs → coordinates monitors + windows         │
+│  herd.rs → target selection, layouts              │
+│            (cascade / fill / zoom), reporting     │
 ├──────────────────┬────────────────────────────────┤
-│   Monitor Layer  │      Window Layer              │
 │  monitor.rs      │  window.rs                     │
-│  - enumerate     │  - enumerate                   │
-│  - get info      │  - filter (visible, not        │
-│  - find primary  │    minimized, not system)      │
-│  - find by index │  - move / set position         │
+│  Rect, ordering, │  WindowInfo, cascade and       │
+│  DisplayTarget   │  fill math                     │
 ├──────────────────┴────────────────────────────────┤
-│                 Snapshot Layer                    │
-│  snapshot.rs → save/restore positions to JSON     │
+│  snapshot.rs → save/restore frames to JSON        │
 ├───────────────────────────────────────────────────┤
-│              Win32 API (windows crate)            │
-│  EnumDisplayMonitors, EnumWindows, SetWindowPos   │
-│  GetMonitorInfoW, DwmGetWindowAttribute, etc.     │
+│  platform/ (one compiled per target OS)           │
+│  macos.rs   AXUIElement, NSScreen, NSWorkspace,   │
+│             CGDisplayIsBuiltin                    │
+│  windows.rs EnumDisplayMonitors, EnumWindows,     │
+│             SetWindowPos, DwmGetWindowAttribute   │
 └───────────────────────────────────────────────────┘
 ```
+
+### Platform contract
+
+Each backend in `src/platform/` exposes the same items (documented in `platform/mod.rs`):
+
+| Item                         | Purpose                                                               |
+| ---------------------------- | --------------------------------------------------------------------- |
+| `WindowHandle`               | Opaque handle (`HWND` as `isize`, or a retained `AXUIElement`)        |
+| `init()`                     | DPI awareness (Windows) / Accessibility permission check (macOS)      |
+| `enumerate_monitors()`       | Displays with frame, work area, primary and built-in flags            |
+| `enumerate_windows(monitors)` | Herdable windows plus skipped windows with reasons                    |
+| `set_frame(w, x, y, size)`   | Move, optionally resize                                               |
+| `window_frame(w)`            | Read the current frame                                                |
+| `zoom_window(w)`             | Native zoom; `Ok(false)` when unavailable                             |
+| `find_window(snapshot)`      | Re-locate a snapshotted window for undo, validating identity         |
+
+All rects use global top-left-origin coordinates (y grows down). The macOS backend converts AppKit's bottom-left-origin frames using the first screen's height (the menu-bar screen, not `NSScreen.mainScreen`).
 
 ## Data Flow
 
 ### Herd Operation
 
 ```
-1. Set DPI awareness (per-monitor v2)
-2. Enumerate monitors → find target (primary or --display N)
-3. Enumerate windows → apply filtering rules
-4. Save snapshot (pre-herd positions)
-5. Calculate cascade positions on target monitor
-6. Move each window via SetWindowPos
+1. platform::init (DPI awareness / Accessibility check)
+2. Enumerate monitors → sort primary-first, index → find target
+3. Enumerate windows → apply platform filters
+4. Pick windows: cascade = those not on target; fill/zoom = all
+5. Save snapshot (pre-herd frames)
+6. Arrange:
+   cascade  move only, 30px diagonal offset
+   fill     move + resize to work area minus margins
+   zoom     move + shrink, trigger native zoom on all windows,
+            wait once (400 ms), verify each, fall back to fill
 7. Report results
 ```
 
 ### Undo Operation
 
 ```
-1. Read most recent snapshot from %LOCALAPPDATA%\herd\snapshots\
-2. For each saved window: validate HWND identity via title match
-3. Restore original position and size via SetWindowPos
+1. Read most recent snapshot
+2. For each saved window, platform::find_window validates identity:
+   Windows: HWND + title match
+   macOS:   pid + CGWindowID
+3. Restore original position and size
 4. Delete consumed snapshot
 ```
 
 ## Window Filtering Pipeline
+
+### macOS
+
+```
+Running apps (NSWorkspace)
+  ├─ Not a regular (Dock) app, or hidden? ── skip app
+  ├─ AXWindows unavailable? ──────────────── skip app (reported if unexpected)
+  └─ For each window:
+       ├─ Subrole ≠ AXStandardWindow? ──── skip (dialogs, panels, sheets)
+       ├─ AXMinimized? ─────────────────── skip
+       ├─ AXFullScreen? ────────────────── skip
+       └─ ✓ Herdable window
+```
+
+Each AX call has a 1 s messaging timeout so an unresponsive app can't hang herd.
+
+### Windows
 
 ```
 All top-level windows (EnumWindows)
@@ -114,6 +153,10 @@ Wrap: when next position would place >50% of window outside work area
 Wrap offset: each wrap cycle shifts start position by 15px to prevent stacking
 ```
 
+## Native Zoom (macOS)
+
+`--layout zoom` performs `AXZoomWindow` on the window's green button. Before zooming, the window is shrunk to 60% of the fill frame so the zoom can't toggle an already-zoomed window back to a smaller size. After the settle delay, a zoom is accepted only if the size changed and the window is still on the target display; otherwise the window is resized to the fill frame. Windows the app refuses to resize fully are reported as "app constrained size".
+
 ## Snapshot Format
 
 ```json
@@ -126,23 +169,27 @@ Wrap offset: each wrap cycle shifts start position by 15px to prevent stacking
       "hwnd": 12345678,
       "title": "Visual Studio Code",
       "rect": { "left": 100, "top": 50, "right": 1380, "bottom": 818 },
-      "monitor_index": 2
+      "monitor_index": 2,
+      "pid": 4242,
+      "app": "Code"
     }
   ]
 }
 ```
 
-**Storage**: `%LOCALAPPDATA%\herd\snapshots\{unix_timestamp_ms}.json`
+`hwnd` holds the platform window id (`HWND` on Windows, `CGWindowID` on macOS). `pid` and `app` default to `0`/`""` when loading older snapshots.
+
+**Storage**: `{data_local_dir}/herd/snapshots/{unix_timestamp_ms}.json` — `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows
 
 **Retention**: Max 10 snapshots (FIFO pruning after each save)
 
 **Undo safety**:
 
-- HWND identity is validated via title match before restoring (prevents moving wrong windows if handles are reused)
+- Window identity is validated before restoring (HWND + title on Windows, pid + CGWindowID on macOS)
 - Snapshot is only deleted after restore attempt completes (allows retry on partial failure)
 - Both position and size are restored (important for mixed-DPI setups)
 
-## DPI Handling
+## DPI Handling (Windows)
 
 The app sets per-monitor DPI awareness v2 at startup via `SetProcessDpiAwarenessContext`. This ensures:
 
@@ -157,11 +204,13 @@ If the DPI awareness call fails (e.g., already set by a manifest), a warning is 
 
 | Scenario                | Behavior                                                        |
 | ----------------------- | --------------------------------------------------------------- |
-| Single monitor          | Print friendly message, exit 0                                  |
+| Single monitor          | Print friendly message (cascade layout only)                    |
+| No built-in display     | Print message suggesting `herd list`                            |
+| No Accessibility access | macOS shows the system prompt; herd explains how to allow it    |
 | No herdable windows     | Print "All windows are already on Display N", exit 0            |
 | Invalid display number  | Print available displays, exit 1                                |
 | Can't move admin window | Warn per-window, continue with others, suggest running as admin |
-| SetWindowPos fails      | Log warning, continue with remaining windows                    |
+| Move/resize fails       | Report per window, continue with remaining windows              |
 | No snapshot for undo    | Print "No previous herd operation to undo", exit 0              |
 | HWND reused (undo)      | Skip window with warning, continue with others                  |
 | Window closed (undo)    | Skip window with warning, continue with others                  |

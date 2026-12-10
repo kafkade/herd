@@ -1,6 +1,6 @@
-# Contributing to Herd
+# Contributing to herd
 
-Thank you for your interest in contributing to Herd! This document provides guidelines and information for contributors.
+Thank you for your interest in contributing to herd! This document provides guidelines and information for contributors.
 
 ## Code of Conduct
 
@@ -17,7 +17,7 @@ Before submitting a bug report:
 
 When filing a bug report, include:
 
-- **Your Windows version** (e.g., Windows 11 23H2)
+- **Your OS version** (e.g., macOS 26.1, Windows 11 23H2)
 - **Monitor setup** (number of displays, resolutions, DPI scaling percentages)
 - **Steps to reproduce** the issue
 - **Expected vs. actual behavior**
@@ -37,13 +37,13 @@ Feature requests are tracked as [GitHub Issues](https://github.com/kafkade/herd/
 
 1. **Open an issue first** to discuss what you'd like to change. This prevents wasted effort if the change doesn't align with the project direction.
 2. **Fork the repository** and create a feature branch from `main`:
-   ```powershell
+   ```sh
    git checkout -b feature/your-feature-name
    ```
 3. **Make your changes** following the [Development Guidelines](#development-guidelines) below.
 4. **Write or update tests** for your changes.
 5. **Ensure all checks pass** before submitting:
-   ```powershell
+   ```sh
    cargo build
    cargo test
    cargo clippy
@@ -63,27 +63,30 @@ Feature requests are tracked as [GitHub Issues](https://github.com/kafkade/herd/
 ### Prerequisites
 
 - **Rust 1.85+** (install via [rustup](https://rustup.rs/))
-- **Windows 10/11** (required — Herd uses Win32 APIs)
+- **macOS 13+** or **Windows 10/11** (each builds its own native backend)
 - **Multiple monitors** recommended for testing (single monitor works but limits what you can verify)
+- On macOS, allow your terminal in **System Settings → Privacy & Security → Accessibility**
+- To type-check the other platform: `rustup target add x86_64-pc-windows-msvc` (or `aarch64-apple-darwin`), then `cargo clippy --target <triple> --all-targets`
 
 ### Project Structure
 
 ```
 src/
-├── main.rs          # Entry point, DPI setup, CLI dispatch
+├── main.rs          # Entry point, CLI dispatch
 ├── cli.rs           # Clap command/argument definitions
-├── monitor.rs       # Display enumeration (Win32 GDI)
-├── window.rs        # Window enumeration, filtering, positioning
-├── herd.rs          # Core orchestration (herd, list, undo commands)
+├── herd.rs          # Orchestration (herd, list, undo) and layouts
+├── monitor.rs       # Display types, ordering, target selection
+├── window.rs        # Window type, cascade/fill math
 ├── snapshot.rs      # Position save/restore (JSON)
-└── error.rs         # Custom error types
+├── error.rs         # Custom error types
+└── platform/        # Native backends: macos.rs, windows.rs
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architecture documentation.
 
 ### Building
 
-```powershell
+```sh
 # Debug build
 cargo build
 
@@ -97,7 +100,7 @@ cargo run -- --dry-run
 
 ### Testing
 
-```powershell
+```sh
 # Run all tests
 cargo test
 
@@ -112,7 +115,7 @@ cargo test test_cascade_basic
 
 ### Linting
 
-```powershell
+```sh
 # Run clippy
 cargo clippy
 
@@ -128,7 +131,8 @@ cargo fmt
 - Follow existing patterns in the codebase.
 - Use `anyhow::Result` for error propagation in command functions.
 - Use `log::debug!` / `log::warn!` / `log::info!` for diagnostic output — not `println!` (except for user-facing output).
-- All Win32 API calls must be wrapped in `unsafe` blocks with appropriate safety comments when non-obvious.
+- All Win32 / Accessibility API calls must be wrapped in `unsafe` blocks with appropriate safety comments when non-obvious.
+- Keep platform code in `src/platform/`; the core modules must compile on every platform.
 - Prefer extending existing modules over creating new ones.
 
 ### Win32 API Guidelines
@@ -148,10 +152,17 @@ When working with Win32 APIs:
 3. Add the `match` arm in `src/main.rs`
 4. Update `README.md` and `CHANGELOG.md`
 
+### macOS Accessibility Guidelines
+
+- **Treat every AX call as fallible.** Apps can refuse, time out, or close windows mid-run; report and continue.
+- **Keep the messaging timeout.** It stops an unresponsive app from hanging herd.
+- **Coordinates are top-left global.** Convert AppKit frames with the first screen's height, never `mainScreen`.
+- **Only touch `AXStandardWindow`s.** Dialogs, sheets and panels are skipped on purpose.
+
 ### Adding a New Window Filter
 
-1. Add the filter check in `enum_windows_callback` in `src/window.rs`
-2. Add the class name to `SKIP_CLASSES` if filtering by class
+1. Add the check to `enumerate_windows` in the relevant `src/platform/*.rs` (Windows: `enum_windows_callback`; add class names to `SKIP_CLASSES`)
+2. On macOS, push a `(label, reason)` to `WindowScan::skipped` so `--verbose` explains it
 3. Document the filter in `docs/ARCHITECTURE.md` (filtering pipeline section)
 
 ## Release Process
@@ -178,4 +189,4 @@ Each release should:
 
 ## License
 
-By contributing to Herd, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+By contributing to herd, you agree that your contributions will be licensed under the [MIT License](LICENSE).
