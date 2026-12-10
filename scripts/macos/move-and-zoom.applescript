@@ -1,5 +1,9 @@
 -- herd for macOS: move all windows to the built-in display and zoom them natively.
 -- Usage: osascript move-and-zoom.applescript [--verbose]
+--
+-- LEGACY PROTOTYPE: superseded by the native CLI, which ports this logic:
+--   herd --display builtin --layout zoom [--verbose]
+-- Kept as a dependency-free fallback; remove once the CLI has been in daily use.
 
 use AppleScript version "2.4"
 use framework "AppKit"

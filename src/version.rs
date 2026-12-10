@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use crossterm::{
     cursor::{Hide, MoveUp, Show},
-    style::{Color, Print, ResetColor, SetForegroundColor},
     execute, queue,
+    style::{Color, Print, ResetColor, SetForegroundColor},
 };
 
 // Pixel map of the sheep logo (from logo.svg).
@@ -149,8 +149,14 @@ fn build_banner() -> Vec<Vec<Pixel>> {
             match cell {
                 'w' => {
                     let clr = wool_color(r, c);
-                    row.push(Pixel { ch: '█', color: clr });
-                    row.push(Pixel { ch: '█', color: clr });
+                    row.push(Pixel {
+                        ch: '█',
+                        color: clr,
+                    });
+                    row.push(Pixel {
+                        ch: '█',
+                        color: clr,
+                    });
                 }
                 'd' | 'l' => {
                     row.push(Pixel {

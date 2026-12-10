@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **macOS support**: Native backend using the Accessibility API and AppKit. Requires Accessibility permission for the app that runs herd.
+- **`--display builtin`**: Target the laptop's built-in screen (macOS). `--display` also accepts `primary`.
+- **`--layout cascade|fill|zoom`**: `fill` resizes windows to the display's usable area; `zoom` applies the native zoom (macOS green button) and falls back to `fill`. Both also arrange windows already on the target display.
+- **`--verbose` flag**: Per-window report, including skipped windows and why.
+- **`herd list`** shows which display is built-in.
+- **macOS launcher**: `scripts/macos/launcher.applescript` builds a `herd.app` that owns the Accessibility permission for hotkey use.
+
+### Changed
+
+- `--dry-run` lists windows as "App — Title" and notes windows already on the target display.
+- The herd summary reports how many windows were zoomed or resized.
+
 ## [0.1.0] - 2026-03-25
 
 ### Added

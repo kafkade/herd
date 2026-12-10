@@ -1,12 +1,12 @@
-# Copilot Instructions for Herd
+# Copilot Instructions for herd
 
-## What is Herd?
+## What is herd?
 
-A Windows-only Rust CLI that moves visible application windows onto a single monitor. It uses Win32 APIs directly via the `windows` crate. This is **not** a general window manager — it solves one problem well.
+A Rust CLI for macOS and Windows that moves visible application windows onto a single display. It calls native APIs directly: Win32 via the `windows` crate, and the Accessibility API / AppKit via the `objc2-*` crates. This is **not** a general window manager — it solves one problem well. macOS is the current focus; Windows parity items are tracked in `ROADMAP.md`.
 
 ## Build, Test, Lint
 
-```powershell
+```sh
 cargo build                       # Debug build
 cargo build --release             # Release build
 cargo test                        # All tests
@@ -20,22 +20,24 @@ cargo run -- --dry-run            # Preview herd without moving windows
 RUST_LOG=debug cargo run -- list  # Verbose debug logging
 ```
 
-All four checks must pass before committing: `cargo build && cargo test && cargo clippy && cargo fmt -- --check`
+All four checks must pass before committing: `cargo build && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt -- --check`
 
 ## Architecture
 
 **Data flow for `herd` (default command):**
-DPI setup → enumerate monitors → select target → enumerate/filter windows → save snapshot → compute cascade positions → move windows → report
+platform init → enumerate monitors → sort/index → select target → enumerate/filter windows → save snapshot → arrange (cascade/fill/zoom) → report
 
 **Module responsibilities:**
 
-- `main.rs` — Entry point. Sets per-monitor DPI v2 awareness, inits `env_logger`, parses CLI, dispatches to `herd::run`, `herd::list_displays`, or `herd::undo`.
-- `cli.rs` — Clap derive definitions. `Cli` struct (with `--display` and `--dry-run`) and `Commands` enum (`List`, `Undo`). Running with no subcommand performs the herd operation.
-- `herd.rs` — Orchestration. The three public entry points (`run`, `list_displays`, `undo`) coordinate monitors, windows, and snapshots. Friendly user-facing messages are printed here; most error cases resolve to a clean message + `Ok(())` rather than propagating errors.
-- `monitor.rs` — `MonitorInfo` and `Rect` types. Enumerates via `EnumDisplayMonitors`/`GetMonitorInfoW`. Monitors are sorted primary-first, then left-to-right/top-to-bottom, and assigned 1-based indices.
-- `window.rs` — `WindowInfo` type. Enumerates via `EnumWindows` with a multi-stage filtering pipeline (visibility → minimized → extended styles → cloaked → title → class blacklist → rect). Also provides `cascade_positions` (30px diagonal offset, wrap with 15px shift) and `move_window` (wraps `SetWindowPos`).
-- `snapshot.rs` — `Snapshot`/`WindowSnapshot` types. Saves JSON to `%LOCALAPPDATA%\herd\snapshots\{timestamp_millis}.json`. Max 10 snapshots with FIFO pruning. Undo validates HWND identity by comparing current window title to snapshot.
-- `error.rs` — `HerdError` enum (`SingleMonitor`, `InvalidDisplay`, `NoWindowsToMove`, `NoSnapshot`). In practice, most commands use friendly prints rather than these errors.
+- `main.rs` — Entry point. Inits `env_logger`, parses CLI, calls `platform::init()` (DPI awareness on Windows, Accessibility check on macOS; skipped for `version`), dispatches to `herd::run`, `herd::list_displays`, `herd::undo`, or `version::print_version`.
+- `cli.rs` — Clap derive definitions. `Cli` (`--display <N|primary|builtin>`, `--layout cascade|fill|zoom`, `--dry-run`, `--verbose`) and `Commands` (`List`, `Undo`, `Version`).
+- `herd.rs` — Orchestration and layouts. Cascade moves only windows not on the target; fill/zoom act on all windows. Zoom triggers native zoom on every window, waits once, verifies, and falls back to fill.
+- `monitor.rs` — Portable `MonitorInfo`, `Rect` (global top-left coords), `DisplayTarget`. Sorts primary-first then left-to-right/top-to-bottom with 1-based indices; `monitor_for_rect` picks by largest overlap.
+- `window.rs` — Portable `WindowInfo` (`id`, `pid`, `app`, `title`, `rect`, `monitor_handle`, platform `handle`), `Layout`, `cascade_positions` (30px diagonal, 15px wrap shift), `fill_frame`, `unzoom_size`.
+- `snapshot.rs` — Saves JSON to `{data_local_dir}/herd/snapshots/{timestamp_millis}.json`. Max 10, FIFO pruning. `hwnd` field holds the platform window id; `pid`/`app` are `#[serde(default)]`.
+- `platform/mod.rs` — Documents the backend contract; `#[cfg]`-selects one backend. `platform/windows.rs` (Win32) and `platform/macos.rs` (AXUIElement, NSScreen, NSWorkspace, private `_AXUIElementGetWindow` for CGWindowID).
+- `error.rs` — `HerdError` enum (`SingleMonitor`, `InvalidDisplay`, `NoBuiltinDisplay`, `NoWindowsToMove`, `NoSnapshot`).
+- `scripts/macos/` — `launcher.applescript` builds `herd.app` (owns Accessibility permission, runs the CLI). `move-and-zoom.applescript` is a legacy prototype.
 
 ## Git Policy
 
@@ -54,6 +56,11 @@ DPI setup → enumerate monitors → select target → enumerate/filter windows 
 - Use `log::debug!` / `log::info!` / `log::warn!` for diagnostics — **never `println!`** except for intentional user-facing output.
 - Enable with `RUST_LOG=debug`.
 
+### Platform Rules
+- Core modules (`herd`, `monitor`, `window`, `snapshot`) must stay platform-independent; all OS calls live in `src/platform/`.
+- Every backend must expose the same items listed in `platform/mod.rs`. Type-check the other OS with `cargo clippy --target x86_64-pc-windows-msvc --all-targets` (or `aarch64-apple-darwin`).
+- macOS: treat every AX call as fallible, keep the AX messaging timeout, only touch `AXStandardWindow`s, and convert AppKit frames using the first screen's height (not `mainScreen`).
+
 ### Win32 API Rules
 - All Win32 calls go in `unsafe` blocks with safety comments when non-obvious.
 - Always check return values from Win32 APIs (`BOOL`, `Result`).
@@ -69,15 +76,15 @@ DPI setup → enumerate monitors → select target → enumerate/filter windows 
 4. Update `README.md` and `CHANGELOG.md`
 
 ### Adding a New Window Filter
-1. Add check in the `EnumWindows` callback in `src/window.rs`
-2. Add class name to the blacklist if filtering by class
+1. Add the check to `enumerate_windows` in the relevant `src/platform/*.rs` (Windows: `EnumWindows` callback + class blacklist)
+2. On macOS, record a `(label, reason)` in `WindowScan::skipped`
 3. Document in `docs/ARCHITECTURE.md`
 
 ### Commit Messages
 Follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`, etc.
 
 ### Testing Limitations
-Unit tests cover algorithmic logic (cascade math, filtering predicates, snapshot serialization). Actual window movement can only be tested manually on a multi-monitor Windows setup.
+Unit tests cover portable logic (cascade/fill math, display selection, snapshot serialization). Actual window movement can only be tested manually; CI builds and tests on both macOS and Windows.
 
 ### Platform
-Windows-only. Requires Rust 1.85+ and the `windows` crate with specific Win32 feature gates (listed in `Cargo.toml`).
+macOS and Windows. Requires Rust 1.85+. Platform crates are target-specific dependencies in `Cargo.toml` (`windows` with Win32 feature gates; `objc2-*` with minimal features).
